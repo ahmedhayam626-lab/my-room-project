@@ -1,0 +1,781 @@
+﻿
+```html
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<title>جناح بنتهاوس فاخر 3D</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#0e0c12;font-family:'Segoe UI',Tahoma,sans-serif}
+  #top-ui{position:absolute;top:14px;right:14px;left:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;pointer-events:none;z-index:5}
+  .panel{display:flex;gap:6px;flex-wrap:wrap;background:rgba(16,14,20,.65);backdrop-filter:blur(10px);
+    border:1px solid rgba(255,220,170,.22);padding:7px 10px;border-radius:14px;pointer-events:auto}
+  .hint{color:#f2e4cf;font-size:13px;padding:5px 8px;opacity:.92}
+  button{background:rgba(255,255,255,.07);color:#f7ead6;border:1px solid rgba(255,220,170,.25);
+    padding:7px 13px;border-radius:10px;font-size:13px;font-family:inherit;cursor:pointer;transition:.2s}
+  button:hover{background:rgba(232,182,110,.25);border-color:rgba(232,182,110,.7)}
+  button.active{background:linear-gradient(135deg,#d9a45b,#a66f32);color:#140f0a;font-weight:bold;border-color:transparent}
+  #themeBtn{background:linear-gradient(135deg,rgba(217,164,91,.3),rgba(166,111,50,.35));border-color:rgba(255,215,155,.55);font-weight:600}
+  #themeBtn:hover{background:linear-gradient(135deg,rgba(217,164,91,.5),rgba(166,111,50,.55))}
+  #cam-ui{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);z-index:5}
+</style>
+</head>
+<body>
+
+<div id="top-ui">
+  <div class="panel">
+    <button class="mood active" data-mood="sunset">🌅 غروب ذهبي</button>
+    <button class="mood" data-mood="night">🌃 ليل رومانسي</button>
+    <button class="mood" data-mood="morning">☀️ صباح مشرق</button>
+    <button id="ledBtn" class="active">✨ LED: شغال</button>
+    <button id="themeBtn">🎨 الألوان: بيج وتيراكوتا</button>
+  </div>
+  <div class="panel">
+    <span class="hint">🖱️ اسحبي للدوران • العجلة للتكبير</span>
+  </div>
+</div>
+
+<div id="cam-ui" class="panel">
+  <button class="cam active" data-cam="overview">🏠 زاوية عامة</button>
+  <button class="cam" data-cam="bed">🛏️ السرير</button>
+  <button class="cam" data-cam="wardrobe">👗 الدولاب الزجاج</button>
+  <button class="cam" data-cam="view">🌆 إطلالة المدينة</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+// ===== الإعداد الأساسي =====
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.08;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+
+const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 0.1, 140);
+camera.position.set(6.5, 3.0, 5.9);
+
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.target.set(-0.4, 1.35, -0.8);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.minDistance = 2.4;
+controls.maxDistance = 15;
+controls.maxPolarAngle = Math.PI / 2 - 0.03;
+controls.update();
+
+// ===== أدوات مساعدة =====
+function makeTex(w, h, draw, rx = 1, ry = 1) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(rx, ry);
+  t.encoding = THREE.sRGBEncoding;
+  t.anisotropy = 8;
+  return t;
+}
+
+function M(color, o = {}) {
+  return new THREE.MeshStandardMaterial({
+    color,
+    roughness: o.r ?? 0.65,
+    metalness: o.m ?? 0,
+    map: o.map ?? null,
+    emissive: o.e ?? 0x000000,
+    emissiveIntensity: o.ei ?? 1,
+    emissiveMap: o.emap ?? null,
+    transparent: o.tr ?? false,
+    opacity: o.op ?? 1,
+    depthWrite: o.dw ?? true,
+    side: o.side ?? THREE.FrontSide,
+    envMapIntensity: o.env ?? 0.9
+  });
+}
+
+function resolveMat(c, o) {
+  return (c && c.isMaterial) ? c : M(c, o);
+}
+
+function put(geo, mat, x, y, z, parent = scene, o = {}) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(x, y, z);
+  m.castShadow = !o.noCast;
+  m.receiveShadow = !o.noRec;
+  parent.add(m);
+  return m;
+}
+const box = (w, h, d, c, x, y, z, p = scene, o = {}) =>
+  put(new THREE.BoxGeometry(w, h, d), resolveMat(c, o), x, y, z, p, o);
+const cyl = (rt, rb, h, c, x, y, z, p = scene, o = {}, seg = 36) =>
+  put(new THREE.CylinderGeometry(rt, rb, h, seg), resolveMat(c, o), x, y, z, p, o);
+const sph = (r, c, x, y, z, p = scene, o = {}) =>
+  put(new THREE.SphereGeometry(r, 24, 18), resolveMat(c, o), x, y, z, p, o);
+
+// ===== خامات قابلة لتغيير الألوان بضغطة زرار =====
+const matWall       = M(0xded5c8, { r: 0.9 });
+const matCurtain    = M(0xcabaa5, { r: 0.85 });
+const matWood       = M(0x6b472d, { r: 0.45 });
+const matUpholstery = M(0xede5da, { r: 0.94, env: 0.45 });
+const matDuvet      = M(0xe7ddd0, { r: 0.95 });
+const matAccent     = M(0x9b5a3e, { r: 0.92 });
+const matMidPillow  = M(0xcab39a, { r: 0.94 });
+const matMetal      = M(0xcba15a, { m: 0.88, r: 0.24 });
+
+// ===== بيئة الانعكاسات =====
+const pmrem = new THREE.PMREMGenerator(renderer);
+function buildEnv(topHex, midHex, botHex) {
+  const es = new THREE.Scene();
+  const c = document.createElement('canvas'); c.width = 4; c.height = 256;
+  const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 0, 256);
+  gr.addColorStop(0, topHex); gr.addColorStop(0.5, midHex); gr.addColorStop(1, botHex);
+  g.fillStyle = gr; g.fillRect(0, 0, 4, 256);
+  es.add(new THREE.Mesh(new THREE.SphereGeometry(20, 24, 12),
+    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), side: THREE.BackSide })));
+  const winGlow = new THREE.Mesh(new THREE.PlaneGeometry(10, 6),
+    new THREE.MeshBasicMaterial({ color: topHex }));
+  winGlow.position.set(-9, 2, 0); winGlow.rotation.y = Math.PI / 2;
+  es.add(winGlow);
+  return pmrem.fromScene(es, 0.04).texture;
+}
+
+// ===== السماء والنجوم =====
+const skyCanvas = document.createElement('canvas');
+skyCanvas.width = 16; skyCanvas.height = 512;
+const skyTex = new THREE.CanvasTexture(skyCanvas);
+skyTex.encoding = THREE.sRGBEncoding;
+scene.add(new THREE.Mesh(
+  new THREE.SphereGeometry(55, 32, 24),
+  new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide })
+));
+
+function paintSky(stops) {
+  const g = skyCanvas.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 0, 512);
+  stops.forEach(([p, col]) => gr.addColorStop(p, col));
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 16, 512);
+  skyTex.needsUpdate = true;
+}
+
+const starGeo = new THREE.BufferGeometry();
+const starPos = [];
+for (let i = 0; i < 350; i++) {
+  const th = Math.random() * Math.PI * 2;
+  const ph = Math.random() * Math.PI * 0.45;
+  starPos.push(Math.sin(ph) * Math.cos(th) * 48, Math.cos(ph) * 48, Math.sin(ph) * Math.sin(th) * 48);
+}
+starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
+const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xfff3dc, size: 0.22, transparent: true, opacity: 0.4 }));
+scene.add(stars);
+
+// ===== خامات فاخرة (تكستشر) =====
+const herringboneTex = makeTex(512, 512, (g, w, h) => {
+  g.fillStyle = '#6c4930';
+  g.fillRect(0, 0, w, h);
+  const cols = 8, rows = 16, cw = w / cols, rh = h / rows;
+  for (let c = -1; c <= cols; c++) {
+    for (let r = -1; r <= rows + 1; r++) {
+      const shade = ((c * 13 + r * 7) % 19) - 9;
+      g.fillStyle = `rgb(${132 + shade * 1.4},${92 + shade},${62 + shade * 0.7})`;
+      g.beginPath();
+      const x = c * cw, y = r * rh;
+      if (c % 2 === 0) {
+        g.moveTo(x, y); g.lineTo(x + cw, y + rh); g.lineTo(x + cw, y + rh * 2); g.lineTo(x, y + rh);
+      } else {
+        g.moveTo(x, y + rh); g.lineTo(x + cw, y); g.lineTo(x + cw, y + rh); g.lineTo(x, y + rh * 2);
+      }
+      g.closePath();
+      g.fill();
+      g.strokeStyle = 'rgba(40,22,12,0.42)';
+      g.lineWidth = 1.6;
+      g.stroke();
+    }
+  }
+}, 4.5, 3.5);
+
+const marbleTex = makeTex(512, 512, (g, w, h) => {
+  const gr = g.createLinearGradient(0, 0, w, h);
+  gr.addColorStop(0, '#f4efe7'); gr.addColorStop(0.5, '#eae2d6'); gr.addColorStop(1, '#f7f2ea');
+  g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 16; i++) {
+    g.strokeStyle = i % 3 === 0 ? 'rgba(186,148,96,0.28)' : 'rgba(120,110,98,0.18)';
+    g.lineWidth = 1 + Math.random() * 3.5;
+    g.beginPath();
+    let x = Math.random() * w, y = 0;
+    g.moveTo(x, y);
+    for (let s = 0; s < 10; s++) {
+      x += (Math.random() - 0.35) * 80;
+      y += h / 10;
+      g.lineTo(x, y);
+    }
+    g.stroke();
+  }
+});
+
+// سجادة قابلة لتغيير ألوانها ديناميكياً
+const rugCanvas = document.createElement('canvas');
+rugCanvas.width = rugCanvas.height = 512;
+const rugTex = new THREE.CanvasTexture(rugCanvas);
+rugTex.encoding = THREE.sRGBEncoding;
+rugTex.anisotropy = 8;
+
+function paintRug(bg, border, line) {
+  const g = rugCanvas.getContext('2d'), w = 512, h = 512;
+  g.fillStyle = bg; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < 3200; i++) {
+    g.fillStyle = Math.random() > 0.5 ? 'rgba(0,0,0,0.045)' : 'rgba(255,255,255,0.08)';
+    g.fillRect(Math.random() * w, Math.random() * h, 3, 2);
+  }
+  g.strokeStyle = border; g.lineWidth = 8;
+  g.strokeRect(24, 24, w - 48, h - 48);
+  g.strokeStyle = line; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(24, h * 0.35); g.lineTo(w - 24, h * 0.35); g.stroke();
+  g.beginPath(); g.moveTo(w * 0.65, 24); g.lineTo(w * 0.65, h - 24); g.stroke();
+  rugTex.needsUpdate = true;
+}
+
+const cityWinTex = makeTex(256, 512, (g, w, h) => {
+  g.fillStyle = '#090b12'; g.fillRect(0, 0, w, h);
+  for (let y = 10; y < h - 10; y += 16) {
+    for (let x = 10; x < w - 10; x += 20) {
+      if (Math.random() > 0.36) {
+        const warm = Math.random() > 0.25;
+        g.fillStyle = warm
+          ? `rgba(255,${190 + Math.floor(Math.random() * 50)},${110 + Math.floor(Math.random() * 60)},${0.55 + Math.random() * 0.45})`
+          : `rgba(180,220,255,${0.4 + Math.random() * 0.4})`;
+        g.fillRect(x, y, 11, 8);
+      }
+    }
+  }
+}, 1, 2);
+
+// ===== خامات LED =====
+const ledMats = [];
+function makeLedMat(hex, intensity = 1.9) {
+  const m = new THREE.MeshStandardMaterial({
+    color: hex, emissive: hex, emissiveIntensity: intensity, roughness: 0.3
+  });
+  m.userData.base = intensity;
+  ledMats.push(m);
+  return m;
+}
+const ledWarm = makeLedMat(0xffc97a, 2.0);
+const ledSoft = makeLedMat(0xffd99e, 1.6);
+
+// ===== هيكل الأوضة =====
+box(9.2, 0.24, 7.2, 0x26211d, 0, -0.12, 0, scene, { r: 0.8, noCast: true });
+const floorMat = M(0xffffff, { map: herringboneTex, r: 0.28, env: 1.15 });
+const floor = put(new THREE.PlaneGeometry(9, 7), floorMat, 0, 0.002, 0, scene, { noCast: true });
+floor.rotation.x = -Math.PI / 2;
+
+// الحيطان (مربوطة بـ matWall)
+box(9.2, 3.6, 0.2, matWall, 0, 1.8, -3.6, scene, { noCast: true });
+box(0.22, 3.6, 0.55, matWall, -4.61, 1.8, -3.32, scene, { noCast: true });
+box(0.22, 3.6, 0.55, matWall, -4.61, 1.8,  3.32, scene, { noCast: true });
+box(0.22, 0.34, 6.2, matWall, -4.61, 3.43, 0, scene, { noCast: true });
+box(0.22, 0.16, 6.2, matWall, -4.61, 0.08, 0, scene, { noCast: true });
+
+// إطار الشباك الألوميتال
+const blk = { m: 0.7, r: 0.32, noCast: true };
+box(0.12, 3.16, 0.07, 0x1b1b1e, -4.52, 1.72, -3.02, scene, blk);
+box(0.12, 3.16, 0.07, 0x1b1b1e, -4.52, 1.72,  3.02, scene, blk);
+box(0.12, 3.16, 0.055, 0x1b1b1e, -4.52, 1.72, -1.0, scene, blk);
+box(0.12, 3.16, 0.055, 0x1b1b1e, -4.52, 1.72,  1.0, scene, blk);
+box(0.12, 0.07, 6.1, 0x1b1b1e, -4.52, 3.27, 0, scene, blk);
+box(0.12, 0.07, 6.1, 0x1b1b1e, -4.52, 0.17, 0, scene, blk);
+
+const panGlass = put(new THREE.PlaneGeometry(6.0, 3.1),
+  M(0xdbeeff, { tr: true, op: 0.11, r: 0.05, m: 0.25, dw: false, side: THREE.DoubleSide }),
+  -4.52, 1.72, 0, scene, { noCast: true, noRec: true });
+panGlass.rotation.y = Math.PI / 2;
+
+// الستاير (مربوطة بـ matCurtain)
+function softCurtain(zCenter, folds = 6) {
+  for (let i = 0; i < folds; i++) {
+    cyl(0.075, 0.085, 3.35, matCurtain, -4.34, 1.68, zCenter + (i - folds / 2) * 0.11, scene, { noCast: true }, 18);
+  }
+}
+softCurtain(-2.8, 6);
+softCurtain( 2.8, 6);
+const sheerLeft = put(new THREE.PlaneGeometry(1.1, 3.32),
+  M(0xffffff, { tr: true, op: 0.22, r: 1, dw: false, side: THREE.DoubleSide }), -4.36, 1.68, -2.05, scene, { noCast: true });
+sheerLeft.rotation.y = Math.PI / 2;
+const sheerRight = put(new THREE.PlaneGeometry(1.1, 3.32),
+  M(0xffffff, { tr: true, op: 0.22, r: 1, dw: false, side: THREE.DoubleSide }), -4.36, 1.68, 2.05, scene, { noCast: true });
+sheerRight.rotation.y = Math.PI / 2;
+
+// ===== البلكونة والأبراج 3D =====
+box(1.6, 0.22, 7.2, 0x35312e, -5.4, -0.11, 0, scene, { r: 0.75, noCast: true });
+const balcGlass = put(new THREE.PlaneGeometry(7.0, 1.05),
+  M(0xaec8e0, { tr: true, op: 0.2, r: 0.08, m: 0.2, dw: false, side: THREE.DoubleSide }),
+  -6.15, 0.55, 0, scene, { noCast: true, noRec: true });
+balcGlass.rotation.y = Math.PI / 2;
+box(0.05, 0.04, 7.1, 0x1b1b1e, -6.15, 1.08, 0, scene, blk);
+[-3.4, -1.1, 1.1, 3.4].forEach(z => box(0.04, 1.08, 0.04, 0x1b1b1e, -6.15, 0.54, z, scene, blk));
+
+const cityWinMat = new THREE.MeshStandardMaterial({
+  color: 0x141824, map: cityWinTex, emissive: 0xffcb85, emissiveMap: cityWinTex,
+  emissiveIntensity: 1.0, roughness: 0.4, metalness: 0.3
+});
+const cityDarkMat = M(0x12151f, { r: 0.6, m: 0.2 });
+const buildings = [
+  [-9.5, -6.5, 2.2, 13, 2.0], [-11.5, -3.5, 2.6, 17, 2.4], [-9.2, -1.2, 1.9, 10.5, 1.9],
+  [-13.0, 0.5, 3.0, 21, 2.8], [-9.6, 2.2, 2.1, 12.5, 2.1], [-11.8, 4.8, 2.5, 16, 2.4],
+  [-9.8, 7.5, 2.3, 11.5, 2.2], [-15.5, -5.5, 3.2, 19, 3.0], [-15.8, -1.8, 2.8, 24, 2.8],
+  [-16.0, 3.0, 3.1, 18, 2.9], [-14.2, 7.8, 2.8, 15, 2.6], [-8.8, -4.0, 1.6, 8.5, 1.6]
+];
+buildings.forEach(([x, z, w, h, d]) => {
+  const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), [
+    cityWinMat, cityWinMat, cityDarkMat, cityDarkMat, cityWinMat, cityWinMat
+  ]);
+  b.position.set(x, h / 2 - 5.2, z);
+  scene.add(b);
+  if (h >= 17) {
+    put(new THREE.SphereGeometry(0.11, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xff3b30 }), x, h - 5.1, z, scene, { noCast: true, noRec: true });
+  }
+});
+
+// ===== السقف =====
+const ceiling = put(new THREE.PlaneGeometry(9, 7), M(0xf3ede4, { r: 0.95 }), 0, 3.6, 0, scene, { noCast: true });
+ceiling.rotation.x = Math.PI / 2;
+box(7.4, 0.14, 5.4, 0xf6f0e8, 0, 3.48, 0, scene, { r: 0.9, noCast: true });
+put(new THREE.BoxGeometry(7.48, 0.04, 0.04), ledSoft, 0, 3.55, -2.72, scene, { noCast: true });
+put(new THREE.BoxGeometry(7.48, 0.04, 0.04), ledSoft, 0, 3.55,  2.72, scene, { noCast: true });
+put(new THREE.BoxGeometry(0.04, 0.04, 5.48), ledSoft, -3.72, 3.55, 0, scene, { noCast: true });
+put(new THREE.BoxGeometry(0.04, 0.04, 5.48), ledSoft,  3.72, 3.55, 0, scene, { noCast: true });
+
+// ===== الحيطة الديكورية ورا السرير =====
+const bedX = -1.25;
+for (let i = 0; i < 11; i++) {
+  box(0.075, 3.48, 0.07, matWood, bedX - 2.9 + i * 0.13, 1.74, -3.46, scene);
+  box(0.075, 3.48, 0.07, matWood, bedX + 1.55 + i * 0.13, 1.74, -3.46, scene);
+}
+put(new THREE.BoxGeometry(2.85, 3.15, 0.09), M(0xffffff, { map: marbleTex, r: 0.18, env: 1.3 }),
+  bedX, 1.65, -3.41, scene);
+put(new THREE.BoxGeometry(0.04, 3.05, 0.04), ledWarm, bedX - 1.44, 1.65, -3.46, scene, { noCast: true });
+put(new THREE.BoxGeometry(0.04, 3.05, 0.04), ledWarm, bedX + 1.44, 1.65, -3.46, scene, { noCast: true });
+put(new THREE.BoxGeometry(2.88, 0.04, 0.04), ledWarm, bedX, 3.23, -3.46, scene, { noCast: true });
+
+// ===== السرير الطاير =====
+const bed = new THREE.Group();
+bed.position.set(bedX, 0, -2.05);
+scene.add(bed);
+
+box(1.9, 0.2, 2.0, 0x2c1f17, 0, 0.1, 0.05, bed, { r: 0.7 });
+box(2.52, 0.18, 2.52, matWood, 0, 0.28, 0.05, bed);
+put(new THREE.BoxGeometry(2.4, 0.035, 0.035), ledWarm, 0, 0.18, 1.24, bed, { noCast: true });
+put(new THREE.BoxGeometry(0.035, 0.035, 2.38), ledWarm, -1.2, 0.18, 0.05, bed, { noCast: true });
+put(new THREE.BoxGeometry(0.035, 0.035, 2.38), ledWarm,  1.2, 0.18, 0.05, bed, { noCast: true });
+
+for (let i = -3; i <= 3; i++) {
+  box(0.37, 1.18, 0.16, matUpholstery, i * 0.385, 0.96, -1.22, bed);
+}
+box(2.74, 0.05, 0.18, matMetal, 0, 1.57, -1.22, bed);
+
+box(2.26, 0.26, 2.32, 0xfaf7f2, 0, 0.48, 0.02, bed, { r: 0.9 });
+box(2.34, 0.16, 1.65, matDuvet, 0, 0.64, 0.36, bed);
+box(2.36, 0.14, 0.3, 0xffffff, 0, 0.7, -0.45, bed, { r: 0.95 });
+box(2.38, 0.07, 0.62, matAccent, 0, 0.73, 0.84, bed);
+
+const makePillow = (x, y, z, colOrMat, sx, sy, sz, rx = 0) => {
+  const p = sph(0.26, colOrMat, x, y, z, bed, { r: 0.95 });
+  p.scale.set(sx, sy, sz);
+  p.rotation.x = rx;
+};
+makePillow(-0.6, 0.84, -0.92, 0xfaf7f2, 1.7, 0.65, 0.85, 0.25);
+makePillow( 0.6, 0.84, -0.92, 0xfaf7f2, 1.7, 0.65, 0.85, 0.25);
+makePillow(-0.42, 0.82, -0.62, matMidPillow, 1.3, 0.72, 0.6, 0.35);
+makePillow( 0.42, 0.82, -0.62, matMidPillow, 1.3, 0.72, 0.6, 0.35);
+makePillow(0, 0.82, -0.42, matAccent, 1.25, 0.55, 0.55, 0.4);
+
+// بنش قدام السرير
+box(1.75, 0.22, 0.52, matUpholstery, 0, 0.36, 1.72, bed);
+cyl(0.03, 0.025, 0.28, matMetal, -0.75, 0.14, 1.56, bed);
+cyl(0.03, 0.025, 0.28, matMetal,  0.75, 0.14, 1.56, bed);
+cyl(0.03, 0.025, 0.28, matMetal, -0.75, 0.14, 1.88, bed);
+cyl(0.03, 0.025, 0.28, matMetal,  0.75, 0.14, 1.88, bed);
+
+// ===== كومودينات طايرة وأبليكات =====
+[-1.82, 1.82].forEach((dx, idx) => {
+  const nx = bedX + dx;
+  box(0.68, 0.26, 0.48, matWood, nx, 0.46, -3.22, scene);
+  box(0.7, 0.03, 0.5, 0xf2ece3, nx, 0.605, -3.22, scene, { map: marbleTex, r: 0.18, env: 1.2 });
+  box(0.26, 0.02, 0.03, matMetal, nx, 0.46, -2.97, scene);
+  if (idx === 0) {
+    cyl(0.06, 0.075, 0.16, matAccent, nx - 0.14, 0.7, -3.2, scene);
+  } else {
+    box(0.22, 0.035, 0.16, matAccent, nx + 0.1, 0.64, -3.18, scene);
+    box(0.18, 0.03, 0.14, matMidPillow, nx + 0.1, 0.675, -3.18, scene);
+  }
+  cyl(0.006, 0.006, 2.05, 0x1b1b1e, nx, 2.45, -3.15, scene, { m: 0.8, r: 0.3, noCast: true }, 10);
+  cyl(0.035, 0.035, 0.16, matMetal, nx, 1.48, -3.15, scene);
+  put(new THREE.SphereGeometry(0.13, 24, 18), ledSoft, nx, 1.32, -3.15, scene, { noCast: true });
+});
+
+// ===== الدولاب الزجاج الفاميه المضيء =====
+const wX = 2.95, wZ = -3.12;
+const ward = new THREE.Group();
+ward.position.set(wX, 0, wZ);
+scene.add(ward);
+
+box(2.74, 3.2, 0.72, 0x2f251f, 0, 1.6, -0.02, ward, { r: 0.55 });
+box(2.6, 3.04, 0.04, 0x4a3b30, 0, 1.6, -0.32, ward, { r: 0.7, noCast: true });
+[-0.86, 0.86].forEach(x => box(0.04, 3.06, 0.66, 0x2a201b, x, 1.6, 0, ward, { r: 0.5 }));
+[-1.28, -0.82, 0.82, 1.28].forEach(x =>
+  put(new THREE.BoxGeometry(0.025, 2.96, 0.025), ledWarm, x, 1.6, -0.28, ward, { noCast: true }));
+put(new THREE.BoxGeometry(2.58, 0.025, 0.025), ledWarm, 0, 3.08, -0.25, ward, { noCast: true });
+
+[0.75, 1.35, 1.95, 2.55].forEach(y => box(0.82, 0.035, 0.6, 0x3a2d25, -1.07, y, 0, ward, { r: 0.5 }));
+const stackCols = [0xefe6d8, 0xcab49b, 0x7c5a44, 0x2e3545, 0x8e4a38];
+[0.78, 1.38, 1.98].forEach((y, j) => {
+  for (let k = 0; k < 3; k++) {
+    box(0.32, 0.08, 0.36, stackCols[(j + k) % stackCols.length], -1.16, y + 0.05 + k * 0.085, -0.05, ward, { r: 0.9 });
+  }
+  box(0.26, 0.16, 0.28, j === 1 ? matMetal : 0x1e1d20, -0.82, y + 0.1, -0.05, ward, { r: 0.45 });
+});
+box(0.38, 0.22, 0.34, 0xd8c3a5, -1.06, 2.68, -0.05, ward, { r: 0.6 });
+
+box(1.68, 0.035, 0.6, 0x3a2d25, 0, 2.48, 0, ward, { r: 0.5 });
+box(1.68, 0.035, 0.6, 0x3a2d25, 0, 0.85, 0, ward, { r: 0.5 });
+const rail = cyl(0.015, 0.015, 1.66, matMetal, 0, 2.32, -0.02, ward, {}, 16);
+rail.rotation.z = Math.PI / 2;
+[0x1c1e24, 0x2d323e, 0xd9cbb8, 0x8a5b42, 0xeae2d6, 0x5d2e35, 0x313b36, 0xc8a97e].forEach((col, i) => {
+  const cx = -0.66 + i * 0.19;
+  const h = 0.88 + (i % 3) * 0.14;
+  box(0.085, h, 0.44, col, cx, 2.26 - h / 2, -0.02, ward, { r: 0.85 });
+});
+box(1.64, 0.36, 0.58, 0x45352c, 0, 0.62, 0.02, ward, { r: 0.5 });
+box(1.64, 0.36, 0.58, 0x45352c, 0, 0.22, 0.02, ward, { r: 0.5 });
+box(0.32, 0.02, 0.03, matMetal, 0, 0.62, 0.32, ward);
+box(0.32, 0.02, 0.03, matMetal, 0, 0.22, 0.32, ward);
+
+[0.65, 1.25, 1.85, 2.45].forEach(y => box(0.82, 0.035, 0.6, 0x3a2d25, 1.07, y, 0, ward, { r: 0.5 }));
+box(0.26, 0.22, 0.14, 0x1b1a1d, 0.92, 1.98, -0.02, ward, { r: 0.35 });
+box(0.24, 0.2, 0.13, matAccent, 1.22, 1.97, -0.02, ward);
+box(0.28, 0.24, 0.15, 0xdfd3c2, 1.06, 1.39, -0.02, ward, { r: 0.45 });
+cyl(0.035, 0.035, 0.14, matMetal, 0.9, 2.54, 0, ward);
+cyl(0.04, 0.04, 0.12, 0xf5e8d0, 1.06, 2.53, 0, ward, { r: 0.12 });
+box(0.07, 0.13, 0.05, 0x202024, 1.22, 2.53, 0, ward, { r: 0.15 });
+
+[-0.88, 0, 0.88].forEach((dx, idx) => {
+  const dw = 0.86;
+  put(new THREE.BoxGeometry(dw, 3.06, 0.02),
+    M(0x1f1916, { tr: true, op: 0.24, r: 0.06, m: 0.25, dw: false }), dx, 1.6, 0.35, ward, { noCast: true, noRec: true });
+  box(0.025, 3.08, 0.035, 0x18171a, dx - dw / 2, 1.6, 0.35, ward, blk);
+  box(0.025, 3.08, 0.035, 0x18171a, dx + dw / 2, 1.6, 0.35, ward, blk);
+  box(dw, 0.025, 0.035, 0x18171a, dx, 3.13, 0.35, ward, blk);
+  box(dw, 0.025, 0.035, 0x18171a, dx, 0.07, 0.35, ward, blk);
+  box(0.018, 0.52, 0.035, matMetal, dx + (idx === 0 ? 0.36 : -0.36), 1.45, 0.38, ward);
+});
+
+// ===== النجفة المودرن =====
+const chand = new THREE.Group();
+chand.position.set(-0.2, 0, -0.5);
+scene.add(chand);
+cyl(0.2, 0.2, 0.04, 0x1b1b1e, 0, 3.4, 0, chand, { m: 0.7, r: 0.3 });
+[[-0.45, 0], [0.45, 0], [0, -0.45], [0, 0.45]].forEach(([x, z]) =>
+  cyl(0.004, 0.004, 0.85, 0x222222, x, 2.98, z, chand, { noCast: true }, 8));
+const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.026, 16, 64), matMetal);
+ring1.rotation.x = Math.PI / 2; ring1.position.y = 2.66; chand.add(ring1);
+const ring1Led = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.016, 12, 64), ledSoft);
+ring1Led.rotation.x = Math.PI / 2; ring1Led.position.y = 2.64; chand.add(ring1Led);
+const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.022, 16, 64), matMetal);
+ring2.rotation.set(Math.PI / 2 + 0.18, 0.15, 0); ring2.position.y = 2.48; chand.add(ring2);
+const ring2Led = new THREE.Mesh(new THREE.TorusGeometry(0.405, 0.014, 12, 64), ledWarm);
+ring2Led.rotation.set(Math.PI / 2 + 0.18, 0.15, 0); ring2Led.position.y = 2.46; chand.add(ring2Led);
+
+// ===== ركنة الفوتيل والترابيزة =====
+const lounge = new THREE.Group();
+lounge.position.set(2.55, 0, 1.35);
+lounge.rotation.y = -2.25;
+scene.add(lounge);
+
+cyl(0.44, 0.46, 0.08, matMetal, 0, 0.04, 0, lounge);
+cyl(0.48, 0.48, 0.34, matUpholstery, 0, 0.25, 0, lounge);
+const seatTop = sph(0.48, matUpholstery, 0, 0.42, 0, lounge);
+seatTop.scale.set(1, 0.18, 1);
+const backArc1 = put(new THREE.TorusGeometry(0.44, 0.145, 18, 36, Math.PI * 1.25), matUpholstery, 0, 0.56, 0, lounge);
+backArc1.rotation.set(Math.PI / 2, 0, Math.PI * 0.875);
+const backArc2 = put(new THREE.TorusGeometry(0.44, 0.13, 18, 36, Math.PI * 1.05), matUpholstery, 0, 0.78, 0, lounge);
+backArc2.rotation.set(Math.PI / 2, 0, Math.PI * 0.975);
+const cPil = sph(0.18, matAccent, 0, 0.58, -0.22, lounge);
+cPil.scale.set(1.2, 0.9, 0.55);
+
+const tbl = new THREE.Group();
+tbl.position.set(1.45, 0, 1.55);
+scene.add(tbl);
+cyl(0.18, 0.24, 0.44, 0xe3d8c8, 0, 0.22, 0, tbl, { map: marbleTex, r: 0.35 });
+cyl(0.46, 0.46, 0.045, 0xf2ece3, 0, 0.46, 0, tbl, { map: marbleTex, r: 0.2, env: 1.2 });
+cyl(0.18, 0.19, 0.02, 0x262320, -0.08, 0.49, 0.04, tbl, { r: 0.4 });
+cyl(0.045, 0.045, 0.11, 0xf7efe2, -0.13, 0.55, 0.02, tbl, { r: 0.5 });
+const flame = put(new THREE.SphereGeometry(0.022, 12, 10),
+  new THREE.MeshBasicMaterial({ color: 0xffc65c }), -0.13, 0.635, 0.02, tbl, { noCast: true });
+flame.scale.set(0.7, 1.5, 0.7);
+cyl(0.042, 0.036, 0.075, 0xffffff, 0.04, 0.535, 0.06, tbl, { r: 0.2 });
+box(0.24, 0.03, 0.18, 0x2e2c2a, 0.18, 0.5, -0.14, tbl, { r: 0.6 });
+cyl(0.045, 0.07, 0.18, matAccent, 0.18, 0.6, -0.14, tbl);
+
+const arcLamp = new THREE.Group();
+arcLamp.position.set(3.4, 0, 0.65);
+arcLamp.rotation.y = -0.6;
+scene.add(arcLamp);
+cyl(0.22, 0.24, 0.06, 0xf2ece3, 0, 0.03, 0, arcLamp, { map: marbleTex, r: 0.2 });
+cyl(0.018, 0.022, 1.85, matMetal, 0, 0.95, 0, arcLamp, {}, 16);
+const arm = cyl(0.016, 0.016, 0.72, matMetal, -0.28, 1.98, 0, arcLamp, {}, 16);
+arm.rotation.z = Math.PI / 2 - 0.38;
+put(new THREE.SphereGeometry(0.14, 24, 18), ledSoft, -0.58, 1.98, 0, arcLamp, { noCast: true });
+
+// ===== النبتة =====
+const plant = new THREE.Group();
+plant.position.set(-3.55, 0, 2.25);
+scene.add(plant);
+cyl(0.28, 0.2, 0.52, 0xe8e0d5, 0, 0.26, 0, plant, { r: 0.6 });
+cyl(0.26, 0.26, 0.02, 0x332419, 0, 0.51, 0, plant, { r: 1 });
+const tr1 = cyl(0.028, 0.04, 1.45, 0x5a402c, 0, 1.15, 0, plant, { r: 0.85 }, 12); tr1.rotation.z = 0.06;
+const tr2 = cyl(0.02, 0.028, 0.95, 0x5a402c, 0.14, 1.5, 0.08, plant, { r: 0.85 }, 10); tr2.rotation.z = -0.35;
+const tr3 = cyl(0.018, 0.024, 0.85, 0x5a402c, -0.15, 1.6, -0.06, plant, { r: 0.85 }, 10); tr3.rotation.z = 0.38;
+for (let i = 0; i < 42; i++) {
+  const ang = Math.random() * Math.PI * 2;
+  const rad = Math.random() * 0.55;
+  const lf = sph(0.13 + Math.random() * 0.07, i % 3 === 0 ? 0x4c6b48 : 0x385738,
+    Math.cos(ang) * rad, 1.35 + Math.random() * 0.95, Math.sin(ang) * rad, plant, { r: 0.55 });
+  lf.scale.set(1.2, 0.35, 0.7);
+  lf.rotation.set(Math.random() * 2, Math.random() * 3, Math.random() * 2);
+}
+
+// ===== السجادة =====
+const rug = put(new THREE.PlaneGeometry(4.6, 3.5), M(0xffffff, { map: rugTex, r: 0.96, env: 0.25 }),
+  -0.75, 0.01, -0.55, scene, { noCast: true });
+rug.rotation.x = -Math.PI / 2;
+
+// ===== منظومة الإضاءة =====
+const hemi = new THREE.HemisphereLight(0xffe6c7, 0x3d2e24, 0.45);
+scene.add(hemi);
+
+const sun = new THREE.DirectionalLight(0xffb570, 1.75);
+sun.position.set(-10, 4.2, 1.2);
+sun.target.position.set(0.5, 0.3, -0.5);
+scene.add(sun, sun.target);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -6.5, right: 6.5, top: 6.5, bottom: -6.5, near: 1, far: 25 });
+sun.shadow.camera.updateProjectionMatrix();
+sun.shadow.bias = -0.0006;
+
+const ledLights = [];
+function addPoint(col, intensity, dist, x, y, z, isLed = false) {
+  const l = new THREE.PointLight(col, intensity, dist, 2);
+  l.position.set(x, y, z);
+  l.userData.base = intensity;
+  scene.add(l);
+  if (isLed) ledLights.push(l);
+  return l;
+}
+
+addPoint(0xffb766, 1.5, 4.2, bedX, 0.28, -1.1, true);
+addPoint(0xffce8c, 1.6, 5.2, bedX, 2.0, -2.75, true);
+addPoint(0xffc982, 1.8, 4.5, wX, 1.75, -2.65, true);
+const ptChand  = addPoint(0xffe1b5, 1.9, 8.5, -0.2, 2.55, -0.5, false);
+const ptLounge = addPoint(0xffd296, 1.3, 5.0, 2.4, 1.65, 1.15, false);
+const ptCandle = addPoint(0xffaa44, 0.55, 2.2, 1.32, 0.72, 1.57, false);
+
+// ===== باليتات الألوان (تتغير بزرار واحد) =====
+const themes = [
+  {
+    name: 'بيج وتيراكوتا',
+    wall: 0xded5c8, curtain: 0xcabaa5, wood: 0x6b472d,
+    upholstery: 0xede5da, duvet: 0xe7ddd0, accent: 0x9b5a3e, midPillow: 0xcab39a,
+    metal: 0xcba15a, floorTint: 0xffffff,
+    rug: ['#e7dfd3', '#b9a690', '#998268']
+  },
+  {
+    name: 'كشمير وروز جولد',
+    wall: 0xf1e6e4, curtain: 0xd9b8bd, wood: 0x8d6b5e,
+    upholstery: 0xf7edf0, duvet: 0xf3e4e7, accent: 0xb06d7c, midPillow: 0xdcb9c1,
+    metal: 0xd89d8b, floorTint: 0xf7ece8,
+    rug: ['#f2e6e8', '#c89ca6', '#ab7c88']
+  },
+  {
+    name: 'زمردي وذهبي',
+    wall: 0xdbe0d8, curtain: 0x8fa194, wood: 0x4f3524,
+    upholstery: 0x204d42, duvet: 0xebe6dc, accent: 0xb88b4a, midPillow: 0x5c7f72,
+    metal: 0xd4aa55, floorTint: 0xf0e8de,
+    rug: ['#e4e2d8', '#2f5d50', '#9e8458']
+  },
+  {
+    name: 'كحلي وفضي',
+    wall: 0xd8dee6, curtain: 0x99a6b8, wood: 0x444954,
+    upholstery: 0x23334c, duvet: 0xe6ebf0, accent: 0x5b7aa3, midPillow: 0xaab8c9,
+    metal: 0xcfd6de, floorTint: 0xdcdde0,
+    rug: ['#e3e7ed', '#2e4260', '#7c8fa8']
+  },
+  {
+    name: 'فحمي وذهبي',
+    wall: 0x474549, curtain: 0x615e63, wood: 0x3b2a20,
+    upholstery: 0x2e2e33, duvet: 0xd4cbc0, accent: 0xa87c45, midPillow: 0x766c63,
+    metal: 0xd6a856, floorTint: 0xb8a89c,
+    rug: ['#504d52', '#c89b52', '#8a7e72']
+  }
+];
+
+let themeIdx = 0;
+const themeBtn = document.getElementById('themeBtn');
+
+function applyTheme(i) {
+  const th = themes[i];
+  matWall.color.setHex(th.wall);
+  matCurtain.color.setHex(th.curtain);
+  matWood.color.setHex(th.wood);
+  matUpholstery.color.setHex(th.upholstery);
+  matDuvet.color.setHex(th.duvet);
+  matAccent.color.setHex(th.accent);
+  matMidPillow.color.setHex(th.midPillow);
+  matMetal.color.setHex(th.metal);
+  floorMat.color.setHex(th.floorTint);
+  paintRug(...th.rug);
+  themeBtn.textContent = '🎨 الألوان: ' + th.name;
+}
+
+themeBtn.onclick = () => {
+  themeIdx = (themeIdx + 1) % themes.length;
+  applyTheme(themeIdx);
+};
+
+applyTheme(0);
+
+// ===== أوضاع الإضاءة =====
+let currentMood = 'sunset';
+let ledsOn = true;
+
+const moods = {
+  sunset: {
+    sky: [[0, '#1d1c3a'], [0.35, '#6e3c5a'], [0.58, '#e07a52'], [0.72, '#ffb86c'], [1, '#1a1520']],
+    env: ['#ffaa66', '#6b4752', '#1d1512'],
+    sunCol: 0xffa85c, sunInt: 1.85, sunPos: [-10, 3.6, 1.6],
+    hemiSky: 0xffd2a6, hemiInt: 0.42,
+    cityGlow: 1.05, starsOp: 0.35, ledMult: 1.0, exp: 1.08
+  },
+  night: {
+    sky: [[0, '#050712'], [0.45, '#0c1228'], [0.72, '#18203c'], [1, '#07080f']],
+    env: ['#4a6399', '#242230', '#120e0b'],
+    sunCol: 0x7ba4ff, sunInt: 0.25, sunPos: [-9, 6.0, 2.0],
+    hemiSky: 0x6f85b8, hemiInt: 0.16,
+    cityGlow: 1.75, starsOp: 0.95, ledMult: 1.45, exp: 1.18
+  },
+  morning: {
+    sky: [[0, '#3a7fd5'], [0.42, '#86c5f5'], [0.68, '#e6f3ff'], [1, '#9ab2c7']],
+    env: ['#d6eeff', '#c9baa8', '#4a3d33'],
+    sunCol: 0xfff5e4, sunInt: 2.1, sunPos: [-9, 7.2, 2.4],
+    hemiSky: 0xe6f4ff, hemiInt: 0.72,
+    cityGlow: 0.08, starsOp: 0.0, ledMult: 0.45, exp: 1.02
+  }
+};
+
+function applyMood(name) {
+  currentMood = name;
+  const m = moods[name];
+  paintSky(m.sky);
+  scene.environment = buildEnv(...m.env);
+  sun.color.setHex(m.sunCol);
+  sun.intensity = m.sunInt;
+  sun.position.set(...m.sunPos);
+  hemi.color.setHex(m.hemiSky);
+  hemi.intensity = m.hemiInt;
+  cityWinMat.emissiveIntensity = m.cityGlow;
+  stars.material.opacity = m.starsOp;
+  renderer.toneMappingExposure = m.exp;
+  updateLeds();
+}
+
+function updateLeds() {
+  const mult = moods[currentMood].ledMult;
+  ledLights.forEach(l => l.intensity = ledsOn ? l.userData.base * mult : 0);
+  ledMats.forEach(m => m.emissiveIntensity = ledsOn ? m.userData.base * (mult > 1 ? 1.2 : 1) : 0.08);
+  ptChand.intensity = ptChand.userData.base * (currentMood === 'morning' ? 0.45 : currentMood === 'night' ? 1.35 : 1.0);
+  ptLounge.intensity = ptLounge.userData.base * (currentMood === 'morning' ? 0.35 : currentMood === 'night' ? 1.35 : 1.0);
+}
+
+applyMood('sunset');
+
+// ===== أزرار الإضاءة والـ LED والكاميرا =====
+document.querySelectorAll('.mood').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.mood').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    applyMood(btn.dataset.mood);
+  };
+});
+
+const ledBtn = document.getElementById('ledBtn');
+ledBtn.onclick = () => {
+  ledsOn = !ledsOn;
+  ledBtn.classList.toggle('active', ledsOn);
+  ledBtn.textContent = ledsOn ? '✨ LED: شغال' : '✨ LED: مطفي';
+  updateLeds();
+};
+
+const camPresets = {
+  overview: { pos: [6.5, 3.0, 5.9], target: [-0.4, 1.35, -0.8] },
+  bed:      { pos: [1.5, 2.0, 2.6], target: [-1.25, 1.15, -2.3] },
+  wardrobe: { pos: [1.8, 1.85, 1.8], target: [2.85, 1.55, -3.0] },
+  view:     { pos: [2.9, 1.85, 1.4], target: [-5.5, 1.55, -0.3] }
+};
+
+let camAnim = null;
+controls.addEventListener('start', () => camAnim = null);
+
+document.querySelectorAll('.cam').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.cam').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const p = camPresets[btn.dataset.cam];
+    camAnim = {
+      pos: new THREE.Vector3(...p.pos),
+      target: new THREE.Vector3(...p.target)
+    };
+  };
+});
+
+// ===== التحجيم والأنيميشن =====
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+
+  const flick = Math.sin(t * 7.5) * 0.06 + Math.cos(t * 13) * 0.04;
+  flame.scale.set(0.7 + flick * 0.4, 1.45 + flick * 1.4, 0.7 + flick * 0.4);
+  ptCandle.intensity = (currentMood === 'morning' ? 0.25 : 0.6) + flick * 1.2;
+
+  if (camAnim) {
+    camera.position.lerp(camAnim.pos, 0.07);
+    controls.target.lerp(camAnim.target, 0.07);
+    if (camera.position.distanceTo(camAnim.pos) < 0.03) camAnim = null;
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>
+```
+
+جربي **فحمي وذهبي** مع **ليل رومانسي**، أو **كشمير وروز جولد** مع **غروب ذهبي** — شكلهم تحفة! ولو عايزة تزودي باليت ألوان معينة قولي لي وأضيفها على طول.
